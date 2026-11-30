@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab Traffic Analyst</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+    --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.05); --link: #1c5cab;
+    --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4;
+    --on-s1: #fff; --on-s2: #fff; --on-s3: #fff; --on-s4: #0b0b0b; --on-s5: #fff;
+    --critical: #d03b3b; --serious: #ec835a; --warning: #fab219;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+      --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.06); --link: #86b6ef;
+      --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --on-s4: #fff;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.06); --link: #86b6ef;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --on-s4: #fff;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+  .sub { color: var(--ink-2); font-size: 13px; margin: 2px 0 0; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .btn { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .btn.primary { background: var(--ink); color: var(--page); border-color: transparent; }
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 48px; }
+  #report { display: grid; gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+
+  .drop { border: 1.5px dashed var(--axis); border-radius: 12px; padding: 48px 24px; text-align: center; background: var(--surface); }
+  .drop-title { font-size: 16px; font-weight: 600; margin: 0 0 12px; }
+  .drop pre { display: inline-block; max-width: 100%; overflow-x: auto; text-align: left; font: 12.5px var(--mono); background: var(--wash); padding: 8px 12px; border-radius: 6px; margin: 4px 0 12px; }
+  .error { color: var(--critical); font-weight: 600; }
+  body.dragging .drop, body.dragging #report { outline: 2px solid var(--s1); outline-offset: 4px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile-label { color: var(--ink-2); font-size: 12.5px; }
+  .tile-value { font-size: 22px; font-weight: 600; }
+  .tile-sub { color: var(--muted); font-size: 12px; }
+
+  .alerts { display: grid; gap: 8px; }
+  .alert { display: grid; grid-template-columns: 104px 1fr; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
+  .alert:hover { background: var(--wash); }
+  .sev { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+  .sev-icon { width: 16px; height: 16px; flex: none; }
+  .alert-main { display: grid; gap: 2px; min-width: 0; }
+  .alert-title { font-weight: 600; }
+  .alert-meta { color: var(--ink-2); font-size: 12.5px; }
+  .chip { display: inline-block; font-size: 11.5px; padding: 0 6px; border-radius: 4px; background: var(--wash); color: var(--ink-2); white-space: nowrap; }
+  .evidence { font: 12px/1.5 var(--mono); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  #timeline svg { display: block; }
+  .grid { stroke: var(--grid); } .base { stroke: var(--axis); }
+  .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .col { fill: var(--s1); }
+  .hit { fill: transparent; } .hit:hover { fill: var(--wash); }
+  .marker { stroke: var(--surface); stroke-width: 2; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+
+  .segbar { display: flex; gap: 2px; height: 28px; }
+  .seg { flex: 1 1 0; min-width: 2px; border-radius: 4px; display: flex; align-items: center; padding-left: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .legend-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 6px; }
+  .legend-list li { display: flex; align-items: center; gap: 8px; }
+  .legend-list .muted { margin-left: auto; color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .swatch, .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .key { margin-right: 6px; vertical-align: -1px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--ink-2); font-size: 12.5px; margin-bottom: 10px; }
+
+  .bars { display: grid; grid-template-columns: fit-content(60%) minmax(48px, 1fr) auto; column-gap: 10px; row-gap: 4px; }
+  .bar-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; width: 100%; padding: 3px 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; }
+  button.bar-row { cursor: pointer; }
+  button.bar-row:hover .bar-label { text-decoration: underline; }
+  .bar-label { font: 12.5px var(--mono); }
+  .bar-track { display: flex; gap: 2px; height: 10px; }
+  .bar-seg { height: 100%; }
+  .bar-seg:last-child { border-radius: 0 4px 4px 0; }
+  .bar-value { min-width: 56px; text-align: right; color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+  input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--ink); width: min(320px, 100%); }
+  .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .host-chip { display: inline-flex; align-items: center; gap: 4px; font: 12.5px var(--mono); padding: 2px 4px 2px 8px; border-radius: 6px; background: var(--wash); }
+  .host-chip button { font: inherit; border: 0; background: none; color: var(--ink-2); cursor: pointer; padding: 0 4px; font-size: 15px; line-height: 1; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { font-size: 12px; color: var(--ink-2); font-weight: 600; }
+  th button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.mono { font: 12.5px var(--mono); }
+  tbody tr:hover { background: var(--wash); }
+  .link { font: inherit; color: var(--link); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+
+  dialog { width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--ink); }
+  dialog::backdrop { background: rgba(0,0,0,0.45); }
+  .dlg-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; background: var(--surface); }
+  .dlg-head h2 { font: 600 13.5px var(--mono); margin: 0; overflow-wrap: anywhere; }
+  dialog .legend { padding: 0 16px; }
+  .stream { display: grid; gap: 6px; padding: 0 16px 16px; }
+  .stream pre { margin: 0; padding: 6px 10px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--page); border-radius: 0 6px 6px 0; }
+  .stream .up { border-left: 3px solid var(--s1); margin-right: 24px; }
+  .stream .down { border-left: 3px solid var(--s2); margin-left: 24px; }
+
+  #tip { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; max-width: 280px; padding: 6px 8px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: 12px; line-height: 1.4; white-space: pre-line; }
+
+  @media (max-width: 600px) {
+    .top, main { padding-left: 16px; padding-right: 16px; }
+    .alert { grid-template-columns: 1fr; gap: 4px; }
+    .drop { padding: 32px 16px; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Lab traffic analyst</h1>
+    <p class="sub" id="meta">Open a capture to begin. Files are parsed in this browser and never uploaded.</p>
+  </div>
+  <button class="btn primary" id="open">Open capture</button>
+  <input type="file" id="file" accept=".pcap,.pcapng,.cap" hidden>
+</header>
+
+<main>
+  <section id="empty" class="drop">
+    <p class="drop-title">Drop a .pcap or .pcapng file here</p>
+    <p>Capture on Kali while you run a lab:</p>
+    <pre>sudo tcpdump -i eth0 -w lab.pcap host 192.168.226.129</pre>
+    <p class="sub">Wireshark captures work too. <code>sample-lab.pcap</code> next to this page is a synthetic run of labs 01–03.</p>
+    <p class="error" id="error" role="alert"></p>
+  </section>
+
+  <section id="report" hidden>
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card">
+      <h2>Alerts</h2>
+      <div class="alerts" id="alerts"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Traffic over time</h2><p class="sub" id="tl-sub"></p></div>
+      <div id="timeline"></div>
+      <details><summary>Show as table</summary><div class="table-wrap" id="tl-table"></div></details>
+    </div>
+
+    <div class="grid3">
+      <div class="card"><h2>Protocol mix</h2><div id="protocols"></div></div>
+      <div class="card"><div class="card-head"><h2>Top services</h2><p class="sub">Bytes by server port</p></div><div class="bars" id="services"></div></div>
+      <div class="card">
+        <div class="card-head"><h2>Top talkers</h2><p class="sub">Click a host to filter</p></div>
+        <div class="legend"><span><i class="key" style="background:var(--s1)"></i>Sent</span><span><i class="key" style="background:var(--s2)"></i>Received</span></div>
+        <div class="bars" id="talkers"></div>
+      </div>
+    </div>
+
+    <div class="card" id="conv-card">
+      <div class="card-head">
+        <h2>Conversations</h2>
+        <div class="filters">
+          <span class="host-chip" id="host-chip" hidden><span id="host-chip-text"></span><button id="clear-hosts" aria-label="Clear host filter">×</button></span>
+          <input id="filter" type="search" placeholder="Filter: IP, port, service" aria-label="Filter conversations">
+        </div>
+      </div>
+      <div class="table-wrap"><table id="convs"></table></div>
+      <p class="sub" id="conv-note"></p>
+    </div>
+  </section>
+</main>
+
+<dialog id="stream" aria-labelledby="stream-title">
+  <div class="dlg-head">
+    <div><h2 id="stream-title"></h2><p class="sub" id="stream-meta"></p></div>
+    <form method="dialog"><button class="btn">Close</button></form>
+  </div>
+  <div class="legend"><span><i class="key" style="background:var(--s1)"></i>Client → server</span><span><i class="key" style="background:var(--s2)"></i>Server → client</span></div>
+  <div class="stream" id="stream-body"></div>
+</dialog>
+<div id="tip" role="tooltip" hidden></div>
+
+<script src="analyze.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const printable = (s) => s.replace(/\r\n/g, '\n').replace(/[^\x20-\x7e\n\t]/g, '.'); // capture bytes, shown like Wireshark's ASCII pane
+const num = (n) => n.toLocaleString();
+const pkts = (n) => num(n) + (n === 1 ? ' packet' : ' packets');
+const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+const dur = (s) => s < 1 ? Math.round(s * 1000) + ' ms' : s < 60 ? s.toFixed(1) + ' s' : s < 3600 ? Math.floor(s / 60) + 'm ' + Math.floor(s % 60) + 's' : Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm';
+const compact = (v) => v >= 1e6 ? +(v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? +(v / 1e3).toFixed(1) + 'K' : num(+v.toFixed(1));
+const pct = (x) => x >= 0.995 ? '100%' : x < 0.01 ? '<1%' : Math.round(x * 100) + '%';
+const rel = (ts) => '+' + (ts - R.start).toFixed(3) + 's';
+
+const PROTO_ORDER = ['TCP', 'UDP', 'ICMP', 'ARP', 'Other']; // fixed slots: a protocol keeps its color whatever its rank
+const SEV = { critical: 'Critical', serious: 'Serious', warning: 'Warning' };
+const SHAPES = { critical: 'M5 1h6l4 4v6l-4 4H5l-4-4V5z', serious: 'M8 1.2 15.4 14.6H.6z', warning: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z' };
+const icon = (sev) => `<svg class="sev-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${SHAPES[sev]}" fill="var(--${sev})"/><path d="M8 ${sev === 'serious' ? 6.2 : 4.6}v4M8 ${sev === 'serious' ? 12.4 : 11.6}v.2" stroke="${sev === 'critical' ? '#fff' : '#0b0b0b'}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+const COLS = [ // key, label, numeric
+  ['proto', 'Proto'], ['client', 'Client'], ['server', 'Server'], ['service', 'Service'], ['state', 'State'],
+  ['packets', 'Packets', 1], ['bytes', 'Bytes', 1], ['payload', 'Payload', 1], ['start', 'Start', 1], ['duration', 'Duration', 1],
+];
+
+let R = null, hostFilter = null, sort = { key: 'bytes', dir: -1 };
+
+async function load(file) {
+  $('error').textContent = '';
+  $('meta').textContent = 'Analyzing ' + file.name + '…';
+  let result;
+  try {
+    // shortcut: parses on the main thread with the whole file in memory; move to a Web Worker if captures pass ~100 MB
+    result = PcapAnalyzer.analyze(await file.arrayBuffer());
+    if (!result.packets) throw new Error('no packets this dashboard can decode');
+  } catch (e) {
+    $('report').hidden = true; $('empty').hidden = false;
+    $('error').textContent = `Could not read ${file.name}: ${e.message}`;
+    $('meta').textContent = 'Open a capture to begin. Files are parsed in this browser and never uploaded.';
+    return;
+  }
+  R = result;
+  R.file = file;
+  R.byKey = new Map();
+  R.conversations.forEach((c, i) => {
+    c.idx = i; c.payload = c.toServer + c.toClient; c.duration = c.end - c.start;
+    c.state = c.payload ? 'Data' : c.synAck ? 'Open' : c.rst ? 'Refused' : c.syn ? 'No reply' : '–';
+    c.haystack = [c.proto, `${c.client}:${c.cport}`, `${c.server}:${c.sport}`, c.service, c.state].join(' ').toLowerCase();
+    R.byKey.set(c.key, c);
+  });
+  hostFilter = null; $('filter').value = '';
+  $('empty').hidden = true; $('report').hidden = false;
+  render();
+}
+
+function render() {
+  const extra = R.skipped ? [num(R.skipped) + ' packets skipped (unsupported link type or truncated)'] : [];
+  $('meta').textContent = [R.file.name, size(R.file.size), R.linktypes.join(', '), 'captured ' + new Date(R.start * 1000).toLocaleString(), ...extra].join(' · ');
+
+  const crit = R.alerts.filter((a) => a.severity === 'critical').length;
+  $('tiles').innerHTML = [
+    ['Packets', num(R.packets)], ['Data', size(R.bytes)], ['Duration', dur(R.end - R.start)],
+    ['Hosts', num(R.hosts.length)], ['Conversations', num(R.conversations.length)], ['Alerts', num(R.alerts.length), crit + ' critical'],
+  ].map(([l, v, d]) => `<div class="tile"><div class="tile-label">${l}</div><div class="tile-value">${v}</div>${d ? `<div class="tile-sub">${d}</div>` : ''}</div>`).join('');
+
+  $('alerts').innerHTML = R.alerts.length ? R.alerts.map((a, i) => `
+    <button class="alert" data-alert="${i}" title="${a.conv ? 'Open the stream' : 'Show these hosts\' conversations'}">
+      <span class="sev">${icon(a.severity)}${SEV[a.severity]}</span>
+      <span class="alert-main">
+        <span class="alert-title">${esc(a.title)}</span>
+        <span class="alert-meta">${esc(a.src)} → ${esc(a.dst)} · ${rel(a.ts)}${a.cve ? ` · <span class="chip">${a.cve}</span>` : ''}${a.attack ? ` <span class="chip">ATT&amp;CK ${a.attack}</span>` : ''}</span>
+        ${a.evidence ? `<code class="evidence">${esc(printable(a.evidence))}</code>` : ''}
+      </span>
+    </button>`).join('') : '<p class="sub">No alerts. Nothing in this capture matched the lab detections.</p>';
+
+  renderTimeline();
+  $('tl-sub').textContent = `Packets per ${dur((R.end - R.start) / R.timeline.length || 0)} · dots mark alerts`;
+  $('tl-table').innerHTML = `<table><thead><tr><th>From</th><th class="num">Packets</th><th class="num">Bytes</th></tr></thead><tbody>${
+    R.timeline.filter((b) => b.packets).map((b) => `<tr><td>${rel(b.t0)}</td><td class="num">${num(b.packets)}</td><td class="num">${size(b.bytes)}</td></tr>`).join('')}</tbody></table>`;
+  renderProtocols();
+
+  bars($('services'), R.services.slice(0, 8).map((v) => ({
+    label: `${v.proto.toLowerCase()}/${v.port}${v.name ? ' ' + v.name : ''}`, segs: [{ v: v.bytes, slot: 1 }], value: size(v.bytes),
+    tip: `${v.proto}/${v.port} ${v.name}\n${num(v.conversations)} conversations · ${num(v.packets)} packets · ${size(v.bytes)}`,
+  })));
+  bars($('talkers'), R.hosts.slice(0, 8).map((h) => ({
+    label: h.ip, segs: [{ v: h.sent, slot: 1 }, { v: h.recv, slot: 2 }], value: size(h.sent + h.recv), host: h.ip,
+    tip: `${h.ip}\nSent ${size(h.sent)} · received ${size(h.recv)} · ${num(h.packets)} packets`,
+  })));
+  renderConvs();
+}
+
+function renderTimeline() {
+  const el = $('timeline'), W = Math.max(280, el.clientWidth), H = 200;
+  const m = { l: 48, r: 10, t: 20, b: 24 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const tl = R.timeline, bw = pw / tl.length, span = R.end - R.start || 1e-6;
+  const peak = Math.max(...tl.map((b) => b.packets)), p10 = 10 ** Math.floor(Math.log10(peak)), f = peak / p10;
+  const max = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p10;
+  const y = (v) => m.t + ph - v / max * ph, x = (ts) => m.l + (ts - R.start) / span * pw;
+  const w = Math.max(1, Math.min(24, bw - 2));
+  let s = '';
+  for (const v of [0, max / 2, max]) {
+    const yy = Math.round(y(v)) + 0.5;
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" class="${v ? 'grid' : 'base'}"/><text x="${m.l - 8}" y="${yy + 4}" class="tick" text-anchor="end">${compact(v)}</text>`;
+  }
+  tl.forEach((b, i) => {
+    if (b.packets) { // 4px rounded data-end, square at the baseline
+      const cx = m.l + i * bw + (bw - w) / 2, top = y(b.packets), h = y(0) - top, r = Math.min(4, w / 2, h);
+      s += `<path class="col" d="M${cx},${top + h}V${top + r}Q${cx},${top} ${cx + r},${top}H${cx + w - r}Q${cx + w},${top} ${cx + w},${top + r}V${top + h}Z"/>`;
+    }
+    s += `<rect class="hit" x="${m.l + i * bw}" y="${m.t}" width="${bw}" height="${ph}" data-tip="${esc(`${rel(b.t0)} to ${rel(b.t1)}\n${num(b.packets)} packets · ${size(b.bytes)}`)}"/>`;
+  });
+  for (let i = 0; i <= 4; i++) {
+    s += `<text x="${m.l + pw * i / 4}" y="${H - 6}" class="tick" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">+${dur(span * i / 4)}</text>`;
+  }
+  for (const a of R.alerts) {
+    s += `<circle class="marker" cx="${x(a.ts)}" cy="${m.t - 10}" r="4.5" style="fill:var(--${a.severity})" data-tip="${esc(`${SEV[a.severity]}: ${a.title}\n${a.src} → ${a.dst} · ${rel(a.ts)}`)}"/>`;
+  }
+  el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Packets over time, with a dot for each alert">${s}</svg>`;
+}
+
+function renderProtocols() {
+  const el = $('protocols'), W = el.clientWidth || 300;
+  const parts = PROTO_ORDER.map((name, i) => ({ name, slot: i + 1, ...(R.protocols.find((p) => p.name === name) || { packets: 0, bytes: 0 }) })).filter((p) => p.packets);
+  el.innerHTML = `<div class="segbar" role="img" aria-label="${esc(parts.map((p) => `${p.name} ${pct(p.packets / R.packets)}`).join(', '))}">${parts.map((p) => {
+    const share = p.packets / R.packets, label = pct(share), fits = share * W > label.length * 8 + 16;
+    return `<div class="seg" style="flex-grow:${p.packets};background:var(--s${p.slot});color:var(--on-s${p.slot})" data-tip="${esc(`${p.name}\n${pkts(p.packets)} (${label}) · ${size(p.bytes)}`)}">${fits ? label : ''}</div>`;
+  }).join('')}</div>
+  <ul class="legend-list">${parts.map((p) => `<li><span class="swatch" style="background:var(--s${p.slot})"></span>${p.name}<span class="muted">${pkts(p.packets)} · ${size(p.bytes)}</span></li>`).join('')}</ul>`;
+}
+
+function bars(el, rows) {
+  const max = Math.max(1, ...rows.map((r) => r.segs.reduce((a, s) => a + s.v, 0)));
+  el.innerHTML = rows.map((r) => {
+    const tag = r.host ? 'button' : 'div';
+    return `<${tag} class="bar-row"${r.host ? ` data-host="${esc(r.host)}"` : ''} data-tip="${esc(r.tip)}">
+      <span class="bar-label">${esc(r.label)}</span>
+      <span class="bar-track">${r.segs.filter((s) => s.v).map((s) => `<span class="bar-seg" style="width:${s.v / max * 96}%;background:var(--s${s.slot})"></span>`).join('')}</span>
+      <span class="bar-value">${r.value}</span></${tag}>`;
+  }).join('');
+}
+
+function renderConvs() {
+  const q = $('filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = R.conversations.filter((c) => (!hostFilter || hostFilter.every((h) => c.client === h || c.server === h)) && q.every((t) => c.haystack.includes(t)));
+  rows.sort((a, b) => (a[sort.key] < b[sort.key] ? -1 : a[sort.key] > b[sort.key] ? 1 : 0) * sort.dir);
+  const shown = rows.slice(0, 300);
+  $('convs').innerHTML = `<thead><tr>${COLS.map(([k, l, n]) => `<th class="${n ? 'num' : ''}" aria-sort="${sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${k}">${l}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}<th><span class="visually-hidden">Stream</span></th></tr></thead>
+  <tbody>${shown.map((c) => `<tr>
+    <td>${c.proto}</td><td class="mono">${esc(c.client)}:${c.cport}</td><td class="mono">${esc(c.server)}:${c.sport}</td><td>${c.service}</td><td>${c.state}</td>
+    <td class="num">${num(c.packets)}</td><td class="num">${size(c.bytes)}</td><td class="num">${c.payload ? size(c.payload) : '–'}</td>
+    <td class="num">${rel(c.start)}</td><td class="num">${dur(c.duration)}</td>
+    <td>${c.payload ? `<button class="link" data-conv="${c.idx}">Stream</button>` : ''}</td></tr>`).join('')}</tbody>`;
+  $('conv-note').textContent = rows.length > shown.length ? `Showing ${shown.length} of ${num(rows.length)} matches. Filter to narrow.` : `${num(rows.length)} of ${num(R.conversations.length)} conversations`;
+}
+
+function setHosts(list) {
+  hostFilter = list;
+  $('host-chip').hidden = !list;
+  $('host-chip-text').textContent = list ? list.join(' ↔ ') : '';
+  renderConvs();
+  if (list) $('conv-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function openStream(c) {
+  $('stream-title').textContent = `${c.proto} ${c.client}:${c.cport} → ${c.server}:${c.sport}${c.service ? ' (' + c.service + ')' : ''}`;
+  $('stream-meta').textContent = `${num(c.packets)} packets · ${size(c.toServer)} sent · ${size(c.toClient)} received · starts ${rel(c.start)}${c.kept >= 16384 ? ' · first 16 KB shown' : ''}`;
+  $('stream-body').innerHTML = c.stream.length
+    ? c.stream.map((seg) => `<pre class="${seg.toServer ? 'up' : 'down'}">${esc(printable(seg.text))}</pre>`).join('')
+    : '<p class="sub">No payload in this conversation.</p>';
+  $('stream').showModal();
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-sort],[data-conv],[data-alert],[data-host],#clear-hosts');
+  if (!t) return;
+  if (t.dataset.sort) {
+    const k = t.dataset.sort;
+    sort = sort.key === k ? { key: k, dir: -sort.dir } : { key: k, dir: COLS.find((c) => c[0] === k)[2] ? -1 : 1 };
+    renderConvs();
+  } else if (t.dataset.conv) openStream(R.conversations[+t.dataset.conv]);
+  else if (t.dataset.alert) {
+    const a = R.alerts[+t.dataset.alert];
+    if (a.conv) openStream(R.byKey.get(a.conv)); else setHosts([a.src, a.dst]);
+  } else if (t.dataset.host) setHosts([t.dataset.host]);
+  else setHosts(null);
+});
+
+const tip = $('tip');
+document.addEventListener('pointermove', (e) => {
+  const t = e.target.closest && e.target.closest('[data-tip]');
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip;
+  tip.hidden = false;
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  const y = e.clientY + 18 + tip.offsetHeight > innerHeight ? e.clientY - tip.offsetHeight - 10 : e.clientY + 18;
+  tip.style.transform = `translate(${x}px, ${y}px)`;
+});
+
+$('open').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', (e) => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ''; });
+$('filter').addEventListener('input', () => R && renderConvs());
+addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => R && (renderTimeline(), renderProtocols()), 150); });
+</script>
+</body>
+</html>

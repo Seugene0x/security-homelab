@@ -30,6 +30,22 @@ All labs are conducted on an isolated host-only virtual network with no internet
 
 ---
 
+## Traffic Dashboard
+
+[`dashboard/`](dashboard/) is an offline analyst dashboard for packet captures taken during the labs. Open `dashboard/index.html` in any browser (Firefox on Kali works with no internet), then drop in a `.pcap` or `.pcapng` file. The file is parsed in the browser and never uploaded.
+
+It shows traffic over time, protocol mix, top services and talkers, and every conversation with a stream viewer. It also raises alerts for the techniques in these labs: port scans, the vsftpd, UnrealIRCd and Samba exploits, reverse shells, and root shell output or password hashes sent in cleartext.
+
+Capture on Kali while running a lab:
+
+```bash
+sudo tcpdump -i eth0 -w lab.pcap host 192.168.226.129
+```
+
+`dashboard/sample-lab.pcap` is a synthetic capture of labs 01–03 to try it with. `node dashboard/test.js` runs the parser and detection checks.
+
+---
+
 ## Tools Used
 
 - **nmap** — Network reconnaissance and service version detection
@@ -48,6 +64,11 @@ security-homelab/
 ├── labs/
 │   ├── 01-vsftpd-backdoor.md
 │   └── ...
+├── dashboard/
+│   ├── index.html        # traffic dashboard (open in a browser)
+│   ├── analyze.js        # pcap/pcapng parser and detections
+│   ├── test.js           # self-check: node dashboard/test.js
+│   └── sample-lab.pcap   # synthetic capture of labs 01–03
 ├── screenshots/
 │   └── ...
 └── notes/
