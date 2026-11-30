@@ -46,6 +46,20 @@ sudo tcpdump -i eth0 -w lab.pcap host 192.168.226.129
 
 ---
 
+## Detection Rules
+
+[`detections/suricata/lab.rules`](detections/suricata/lab.rules) holds Suricata IDS rules for each lab: the vsftpd, UnrealIRCd and Samba exploits, the netcat reverse shell, and root shell output in cleartext. Load them next to the ET Open ruleset by adding the file to `rule-files` in `suricata.yaml`, with `HOME_NET` set to the target only (`[192.168.226.129/32]`).
+
+Run them against a capture:
+
+```bash
+detections/suricata/test.sh lab.pcap
+```
+
+With no argument, the script checks that every rule fires exactly once per attack on the sample capture.
+
+---
+
 ## Tools Used
 
 - **nmap** — Network reconnaissance and service version detection
@@ -69,6 +83,10 @@ security-homelab/
 │   ├── analyze.js        # pcap/pcapng parser and detections
 │   ├── test.js           # self-check: node dashboard/test.js
 │   └── sample-lab.pcap   # synthetic capture of labs 01–03
+├── detections/
+│   └── suricata/
+│       ├── lab.rules     # Suricata rules for labs 01–03
+│       └── test.sh       # runs the rules against a capture
 ├── screenshots/
 │   └── ...
 └── notes/

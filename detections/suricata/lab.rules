@@ -1,0 +1,20 @@
+# Suricata rules for the security-homelab labs (target: Metasploitable2 at 192.168.226.129).
+# Load next to the ET Open ruleset via rule-files in suricata.yaml, or alone with: suricata -S lab.rules
+# Set HOME_NET to the target only ("[192.168.226.129/32]") so Kali counts as external.
+# Test: detections/suricata/test.sh
+# Content rules use only_stream: without it Suricata alerts once on the packet and again on the reassembled stream.
+
+# Lab 01 - vsftpd 2.3.4 backdoor: a USER name containing ":)" opens a root shell on port 6200.
+alert tcp any any -> $HOME_NET 21 (msg:"LAB vsftpd 2.3.4 backdoor trigger (CVE-2011-2523)"; flow:to_server,established,only_stream; content:"USER "; depth:5; content:":)"; within:100; reference:cve,2011-2523; classtype:attempted-admin; sid:1000001; rev:1;)
+alert tcp $HOME_NET 6200 -> any any (msg:"LAB vsftpd backdoor shell on port 6200 answered"; flags:SA; reference:cve,2011-2523; classtype:trojan-activity; sid:1000002; rev:1;)
+
+# Lab 02 - UnrealIRCd 3.2.8.1 backdoor: anything after "AB;" runs as a shell command.
+alert tcp any any -> $HOME_NET 6667 (msg:"LAB UnrealIRCd backdoor command (CVE-2010-2075)"; flow:to_server,established,only_stream; content:"AB|3b|"; depth:3; reference:cve,2010-2075; classtype:attempted-admin; sid:1000003; rev:1;)
+
+# Lab 03 - Samba usermap_script: shell backticks injected into the SMB username.
+# shortcut: matches the ASCII username Metasploit sends; smbclient by hand sends UTF-16LE (/|00|=|00 60 00|), add that variant if you exploit it manually.
+alert tcp any any -> $HOME_NET [139,445] (msg:"LAB Samba usermap_script injection (CVE-2007-2447)"; flow:to_server,established,only_stream; content:"/=|60|"; reference:cve,2007-2447; classtype:attempted-admin; sid:1000004; rev:1;)
+
+# Post-exploitation, any lab: reverse shell handed to netcat, and root `id` output crossing the wire in cleartext.
+alert tcp any any -> any any (msg:"LAB netcat reverse shell command"; flow:established,only_stream; content:"nc -e /bin/"; classtype:trojan-activity; sid:1000005; rev:1;)
+alert tcp any any -> any any (msg:"LAB root id output in cleartext"; flow:established,only_stream; content:"uid=0(root)"; classtype:successful-admin; sid:1000006; rev:1;)
