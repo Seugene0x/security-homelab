@@ -268,7 +268,49 @@
     };
   }
 
-  const api = { analyze, readCapture, SERVICES };
+  // ---- Suricata eve.json ----
+
+  const EVE_SEVERITY = { 1: 'critical', 2: 'serious' }; // 3 (low) and 4 (info) show as warnings
+
+  // Suricata writes local time with a +HHMM offset and microseconds, which Date.parse does not read in every browser.
+  function eveTime(s) {
+    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?(?:([+-])(\d\d):?(\d\d)|Z)?$/.exec(s || '');
+    if (!m) return NaN;
+    const offset = m[8] ? (m[8] === '-' ? -1 : 1) * (m[9] * 3600 + m[10] * 60) : 0;
+    return Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) / 1000 + (m[7] ? +m[7] : 0) - offset;
+  }
+
+  // Alerts from Suricata's eve.json (one JSON event per line): one per rule per connection, repeats folded into a count.
+  // shortcut: IPv6 alerts won't link to a conversation (Suricata compresses addresses, ip6() doesn't); fine for the IPv4 lab
+  function readEve(text) {
+    const seen = new Map();
+    let skipped = 0;
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let e;
+      try { e = JSON.parse(line); } catch { skipped++; continue; } // e.g. a half-written last line while Suricata runs
+      if (!e || e.event_type !== 'alert' || !e.alert) continue;
+      const ts = eveTime(e.timestamp);
+      if (Number.isNaN(ts)) { skipped++; continue; }
+      const f = e.flow && e.flow.src_ip ? e.flow : e; // the flow section names the side that opened the connection
+      const a = f.src_ip + ':' + f.src_port, b = f.dest_ip + ':' + f.dest_port;
+      const conv = e.proto + ' ' + (a < b ? a + ' ' + b : b + ' ' + a); // same key analyze() gives the conversation
+      const key = e.alert.signature_id + '|' + conv;
+      const prev = seen.get(key);
+      if (prev) { prev.count++; continue; }
+      const mitre = e.alert.metadata && e.alert.metadata.mitre_technique_id;
+      seen.set(key, {
+        id: 'suricata', source: 'suricata', sid: e.alert.signature_id, count: 1, ts, conv,
+        severity: EVE_SEVERITY[e.alert.severity] || 'warning', title: String(e.alert.signature || 'Suricata alert'),
+        attack: Array.isArray(mitre) ? mitre[0] : undefined,
+        evidence: String(e.payload_printable || e.alert.category || '').slice(0, 240),
+        src: f.src_ip, dst: f.dest_port === undefined ? f.dest_ip : f.dest_ip + ':' + f.dest_port, hosts: [f.src_ip, f.dest_ip],
+      });
+    }
+    return { alerts: [...seen.values()].sort((x, y) => x.ts - y.ts), skipped };
+  }
+
+  const api = { analyze, readCapture, readEve, SERVICES };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PcapAnalyzer = api;
 })(globalThis);

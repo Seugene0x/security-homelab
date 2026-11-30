@@ -3,7 +3,7 @@
 //   node dashboard/test.js out.pcap     also write the synthetic capture to out.pcap
 const assert = require('assert');
 const fs = require('fs');
-const { analyze } = require('./analyze.js');
+const { analyze, readEve } = require('./analyze.js');
 
 const KALI = [192, 168, 226, 128], META = [192, 168, 226, 129], HOST = [192, 168, 226, 1];
 const FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16;
@@ -108,6 +108,22 @@ assert.throws(() => analyze(Buffer.from('definitely not a capture file')), /Not 
 const sample = pkts.splice(0);
 session(KALI, 41006, META, 139, [[1, [...SMB_SETUP, ...Buffer.from('/=`nohup id`', 'utf16le')]]]);
 assert(analyze(pcap(pkts)).alerts.some((a) => a.id === 'samba'), 'UTF-16LE Samba username not detected');
+
+// Suricata alerts: sample-lab.eve.json is real Suricata output for the sample (detections/suricata/test.sh dashboard/sample-lab.pcap).
+const eveText = fs.readFileSync(__dirname + '/sample-lab.eve.json', 'utf8');
+const eve = readEve(eveText);
+assert.strictEqual(eve.skipped, 0);
+assert.deepStrictEqual([...new Set(eve.alerts.map((a) => a.sid))].sort(), [1000001, 1000002, 1000003, 1000004, 1000005, 1000006]);
+for (const a of eve.alerts) {
+  assert(results[0].conversations.some((c) => c.key === a.conv), 'eve alert has no matching conversation: ' + a.title);
+  assert(a.ts >= results[0].start && a.ts <= results[0].end, 'eve timestamp outside the capture: ' + a.title);
+}
+const bd = eve.alerts.find((a) => a.sid === 1000002); // fired on the target's SYN-ACK, but credited to the side that connected
+assert.deepStrictEqual([bd.src, bd.dst, bd.attack], ['192.168.226.128', '192.168.226.129:6200', 'T1190']);
+// repeats fold into a count; other event types are ignored; a half-written last line is skipped, not fatal
+const line = eveText.split('\n')[0];
+const folded = readEve([line, line, '{"event_type":"flow"}', '{"timestamp": "2025-11-'].join('\n'));
+assert.deepStrictEqual([folded.alerts.length, folded.alerts[0].count, folded.skipped], [1, 2, 1]);
 
 if (process.argv[2]) fs.writeFileSync(process.argv[2], pcap(sample));
 console.log(`ok: ${results[0].packets} packets, ${results[0].alerts.length} alerts`);

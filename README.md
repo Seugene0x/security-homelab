@@ -42,7 +42,9 @@ Capture on Kali while running a lab:
 sudo tcpdump -i eth0 -w lab.pcap host 192.168.226.129
 ```
 
-`dashboard/sample-lab.pcap` is a synthetic capture of labs 01–03 to try it with. `node dashboard/test.js` runs the parser and detection checks.
+Drop Suricata's `eve.json` in with the capture (together, or after it) and Suricata's alerts join the list, each labeled by source, so you can see where the two agree.
+
+`dashboard/sample-lab.pcap` is a synthetic capture of labs 01–03 to try it with, and `dashboard/sample-lab.eve.json` holds Suricata's alerts for it. `node dashboard/test.js` runs the parser and detection checks.
 
 ---
 
@@ -56,7 +58,7 @@ Run them against a capture:
 detections/suricata/test.sh lab.pcap
 ```
 
-With no argument, the script checks that every rule fires exactly once per attack on the sample capture.
+This prints the alerts and saves them as `lab.eve.json` next to the capture, ready to drop into the dashboard with it. With no argument, the script checks that every rule fires exactly once per attack on the sample capture.
 
 ---
 
@@ -82,7 +84,8 @@ security-homelab/
 │   ├── index.html        # traffic dashboard (open in a browser)
 │   ├── analyze.js        # pcap/pcapng parser and detections
 │   ├── test.js           # self-check: node dashboard/test.js
-│   └── sample-lab.pcap   # synthetic capture of labs 01–03
+│   ├── sample-lab.pcap   # synthetic capture of labs 01–03
+│   └── sample-lab.eve.json  # Suricata's alerts for the sample
 ├── detections/
 │   └── suricata/
 │       ├── lab.rules     # Suricata rules for labs 01–03

@@ -35,7 +35,7 @@
   h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
   .sub { color: var(--ink-2); font-size: 13px; margin: 2px 0 0; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
 
   .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
   .btn { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
@@ -60,6 +60,8 @@
   .tile-sub { color: var(--muted); font-size: 12px; }
 
   .alerts { display: grid; gap: 8px; }
+  .eve-note { margin: -4px 0 12px; }
+  select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--ink); }
   .alert { display: grid; grid-template-columns: 104px 1fr; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .alert:hover { background: var(--wash); }
   .sev { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
@@ -138,7 +140,7 @@
     <p class="sub" id="meta">Open a capture to begin. Files are parsed in this browser and never uploaded.</p>
   </div>
   <button class="btn primary" id="open">Open capture</button>
-  <input type="file" id="file" accept=".pcap,.pcapng,.cap" hidden>
+  <input type="file" id="file" accept=".pcap,.pcapng,.cap,.json" multiple hidden>
 </header>
 
 <main>
@@ -146,7 +148,8 @@
     <p class="drop-title">Drop a .pcap or .pcapng file here</p>
     <p>Capture on Kali while you run a lab:</p>
     <pre>sudo tcpdump -i eth0 -w lab.pcap host 192.168.226.129</pre>
-    <p class="sub">Wireshark captures work too. <code>sample-lab.pcap</code> next to this page is a synthetic run of labs 01–03.</p>
+    <p class="sub">Wireshark captures work too. Drop Suricata's <code>eve.json</code> along with it to see Suricata's alerts as well.</p>
+    <p class="sub"><code>sample-lab.pcap</code> next to this page is a synthetic run of labs 01–03, and <code>sample-lab.eve.json</code> holds Suricata's alerts for it.</p>
     <p class="error" id="error" role="alert"></p>
   </section>
 
@@ -154,7 +157,13 @@
     <div class="tiles" id="tiles"></div>
 
     <div class="card">
-      <h2>Alerts</h2>
+      <div class="card-head">
+        <h2>Alerts</h2>
+        <select id="alert-source" aria-label="Alert source" hidden>
+          <option value="all">All sources</option><option value="builtin">Built-in</option><option value="suricata">Suricata</option>
+        </select>
+      </div>
+      <p class="sub eve-note" id="eve-note"></p>
       <div class="alerts" id="alerts"></div>
     </div>
 
@@ -223,19 +232,27 @@ const COLS = [ // key, label, numeric
 
 let R = null, hostFilter = null, sort = { key: 'bytes', dir: -1 };
 
-async function load(file) {
+async function loadFiles(list) {
   $('error').textContent = '';
-  $('meta').textContent = 'Analyzing ' + file.name + '…';
+  const files = await Promise.all([...list].map(async (f) => ({ f, buf: await f.arrayBuffer() })));
+  const isEve = (x) => new Uint8Array(x.buf, 0, Math.min(1, x.buf.byteLength))[0] === 0x7b; // eve.json is JSON lines, so it starts with "{"
+  const cap = files.find((x) => !isEve(x)), eve = files.find(isEve);
+  if (cap && !loadCapture(cap.f, cap.buf)) return;
+  if (eve) loadEve(eve.f, eve.buf);
+}
+
+function loadCapture(file, buf) {
   let result;
   try {
     // shortcut: parses on the main thread with the whole file in memory; move to a Web Worker if captures pass ~100 MB
-    result = PcapAnalyzer.analyze(await file.arrayBuffer());
+    result = PcapAnalyzer.analyze(buf);
     if (!result.packets) throw new Error('no packets this dashboard can decode');
   } catch (e) {
+    R = null;
     $('report').hidden = true; $('empty').hidden = false;
     $('error').textContent = `Could not read ${file.name}: ${e.message}`;
     $('meta').textContent = 'Open a capture to begin. Files are parsed in this browser and never uploaded.';
-    return;
+    return false;
   }
   R = result;
   R.file = file;
@@ -249,28 +266,31 @@ async function load(file) {
   hostFilter = null; $('filter').value = '';
   $('empty').hidden = true; $('report').hidden = false;
   render();
+  return true;
+}
+
+function loadEve(file, buf) {
+  if (!R) { $('error').textContent = `Open the capture first, or drop it together with ${file.name}.`; return; }
+  const eve = PcapAnalyzer.readEve(new TextDecoder().decode(buf));
+  for (const a of eve.alerts) if (!R.byKey.has(a.conv)) a.conv = undefined; // no matching connection: clicking filters by host instead
+  R.alerts = R.alerts.filter((a) => !fromSuricata(a)).concat(eve.alerts).sort((x, y) => x.ts - y.ts);
+  R.eve = { name: file.name, count: eve.alerts.length, skipped: eve.skipped,
+    outside: eve.alerts.filter((a) => !(a.ts >= R.start - 1 && a.ts <= R.end + 1)).length };
+  $('alert-source').value = 'all';
+  render();
 }
 
 function render() {
   const extra = R.skipped ? [num(R.skipped) + ' packets skipped (unsupported link type or truncated)'] : [];
-  $('meta').textContent = [R.file.name, size(R.file.size), R.linktypes.join(', '), 'captured ' + new Date(R.start * 1000).toLocaleString(), ...extra].join(' · ');
+  $('meta').textContent = [R.file.name, size(R.file.size), R.linktypes.join(', '), 'captured ' + new Date(R.start * 1000).toLocaleString(), ...(R.eve ? ['+ ' + R.eve.name] : []), ...extra].join(' · ');
 
   const crit = R.alerts.filter((a) => a.severity === 'critical').length;
   $('tiles').innerHTML = [
     ['Packets', num(R.packets)], ['Data', size(R.bytes)], ['Duration', dur(R.end - R.start)],
-    ['Hosts', num(R.hosts.length)], ['Conversations', num(R.conversations.length)], ['Alerts', num(R.alerts.length), crit + ' critical'],
+    ['Hosts', num(R.hosts.length)], ['Conversations', num(R.conversations.length)], ['Alerts', num(R.alerts.length), crit + ' critical' + (R.eve ? ` · ${num(R.eve.count)} Suricata` : '')],
   ].map(([l, v, d]) => `<div class="tile"><div class="tile-label">${l}</div><div class="tile-value">${v}</div>${d ? `<div class="tile-sub">${d}</div>` : ''}</div>`).join('');
 
-  $('alerts').innerHTML = R.alerts.length ? R.alerts.map((a, i) => `
-    <button class="alert" data-alert="${i}" title="${a.conv ? 'Open the stream' : 'Show these hosts\' conversations'}">
-      <span class="sev">${icon(a.severity)}${SEV[a.severity]}</span>
-      <span class="alert-main">
-        <span class="alert-title">${esc(a.title)}</span>
-        <span class="alert-meta">${esc(a.src)} → ${esc(a.dst)} · ${rel(a.ts)}${a.cve ? ` · <span class="chip">${a.cve}</span>` : ''}${a.attack ? ` <span class="chip">ATT&amp;CK ${a.attack}</span>` : ''}</span>
-        ${a.evidence ? `<code class="evidence">${esc(printable(a.evidence))}</code>` : ''}
-      </span>
-    </button>`).join('') : '<p class="sub">No alerts. Nothing in this capture matched the lab detections.</p>';
-
+  renderAlerts();
   renderTimeline();
   $('tl-sub').textContent = `Packets per ${dur((R.end - R.start) / R.timeline.length || 0)} · dots mark alerts`;
   $('tl-table').innerHTML = `<table><thead><tr><th>From</th><th class="num">Packets</th><th class="num">Bytes</th></tr></thead><tbody>${
@@ -286,6 +306,36 @@ function render() {
     tip: `${h.ip}\nSent ${size(h.sent)} · received ${size(h.recv)} · ${num(h.packets)} packets`,
   })));
   renderConvs();
+}
+
+const fromSuricata = (a) => a.source === 'suricata';
+const shownAlerts = () => { // [alert, index in R.alerts] for the chosen source
+  const src = $('alert-source').value;
+  return R.alerts.map((a, i) => [a, i]).filter(([a]) => src === 'all' || (src === 'suricata') === fromSuricata(a));
+};
+
+function renderAlerts() {
+  const eve = R.eve;
+  $('alert-source').hidden = !eve;
+  $('eve-note').textContent = !eve ? "Drop Suricata's eve.json here to add its alerts."
+    : `${num(eve.count)} Suricata alert${eve.count === 1 ? '' : 's'} from ${eve.name}.`
+      + (eve.outside ? ` ${num(eve.outside)} ${eve.outside === 1 ? 'falls' : 'fall'} outside this capture's time range. Is it the eve.json for a different capture?` : '')
+      + (eve.skipped ? ` ${num(eve.skipped)} unreadable lines skipped.` : '');
+  const list = shownAlerts();
+  $('alerts').innerHTML = list.length ? list.map(([a, i]) => `
+    <button class="alert" data-alert="${i}" title="${a.conv ? 'Open the stream' : 'Show these hosts\' conversations'}">
+      <span class="sev">${icon(a.severity)}${SEV[a.severity]}</span>
+      <span class="alert-main">
+        <span class="alert-title">${esc(a.title)}</span>
+        <span class="alert-meta">${esc(a.src)} → ${esc(a.dst)} · ${rel(a.ts)}${
+          eve ? ` · <span class="chip">${fromSuricata(a) ? 'Suricata ' + esc(a.sid) : 'Built-in'}</span>` : ''}${
+          a.count > 1 ? ` <span class="chip">×${num(a.count)}</span>` : ''}${
+          a.cve ? ` <span class="chip">${esc(a.cve)}</span>` : ''}${
+          a.attack ? ` <span class="chip">ATT&amp;CK ${esc(a.attack)}</span>` : ''}</span>
+        ${a.evidence ? `<code class="evidence">${esc(printable(a.evidence))}</code>` : ''}
+      </span>
+    </button>`).join('')
+    : `<p class="sub">${R.alerts.length ? 'No alerts from this source.' : 'No alerts. Nothing in this capture matched the lab detections.'}</p>`;
 }
 
 function renderTimeline() {
@@ -311,8 +361,9 @@ function renderTimeline() {
   for (let i = 0; i <= 4; i++) {
     s += `<text x="${m.l + pw * i / 4}" y="${H - 6}" class="tick" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">+${dur(span * i / 4)}</text>`;
   }
-  for (const a of R.alerts) {
-    s += `<circle class="marker" cx="${x(a.ts)}" cy="${m.t - 10}" r="4.5" style="fill:var(--${a.severity})" data-tip="${esc(`${SEV[a.severity]}: ${a.title}\n${a.src} → ${a.dst} · ${rel(a.ts)}`)}"/>`;
+  for (const [a] of shownAlerts()) {
+    if (a.ts < R.start - 1 || a.ts > R.end + 1) continue; // an eve.json from another capture: listed, but off this chart
+    s += `<circle class="marker" cx="${Math.min(W - m.r, Math.max(m.l, x(a.ts)))}" cy="${m.t - 10}" r="4.5" style="fill:var(--${a.severity})" data-tip="${esc(`${SEV[a.severity]}: ${a.title}\n${a.src} → ${a.dst} · ${rel(a.ts)}`)}"/>`;
   }
   el.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Packets over time, with a dot for each alert">${s}</svg>`;
 }
@@ -379,7 +430,7 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.conv) openStream(R.conversations[+t.dataset.conv]);
   else if (t.dataset.alert) {
     const a = R.alerts[+t.dataset.alert];
-    if (a.conv) openStream(R.byKey.get(a.conv)); else setHosts([a.src, a.dst]);
+    if (a.conv) openStream(R.byKey.get(a.conv)); else setHosts(a.hosts || [a.src, a.dst]);
   } else if (t.dataset.host) setHosts([t.dataset.host]);
   else setHosts(null);
 });
@@ -396,11 +447,12 @@ document.addEventListener('pointermove', (e) => {
 });
 
 $('open').addEventListener('click', () => $('file').click());
-$('file').addEventListener('change', (e) => { if (e.target.files[0]) load(e.target.files[0]); e.target.value = ''; });
+$('file').addEventListener('change', (e) => { if (e.target.files.length) loadFiles(e.target.files); e.target.value = ''; });
+$('alert-source').addEventListener('change', () => { renderAlerts(); renderTimeline(); });
 $('filter').addEventListener('input', () => R && renderConvs());
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
-addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files); });
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => R && (renderTimeline(), renderProtocols()), 150); });
 </script>
