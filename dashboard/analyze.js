@@ -131,16 +131,100 @@
     return p;
   }
 
+  // ---- names: DNS lookups and TLS server names ----
+
+  const concat = (a, b) => { const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+
+  // A DNS name at offset o, following compression pointers: [name, offset after it], or null if malformed.
+  function dnsName(d, o) {
+    const labels = [];
+    let after = -1;
+    for (let jumps = 0; o < d.length;) {
+      const len = d[o];
+      if (len === 0) return [labels.join('.').toLowerCase(), after < 0 ? o + 1 : after];
+      if ((len & 0xc0) === 0xc0) {
+        if (o + 1 >= d.length || ++jumps > 16) return null;
+        if (after < 0) after = o + 2;
+        o = (len & 0x3f) << 8 | d[o + 1];
+      } else {
+        if (len > 63 || o + 1 + len > d.length) return null;
+        labels.push(latin1.decode(d.subarray(o + 1, o + 1 + len)));
+        o += 1 + len;
+      }
+    }
+    return null;
+  }
+
+  // A DNS message's question name, whether it is a response, and the A/AAAA addresses it answers with.
+  function parseDns(d) {
+    if (d.length < 12 || (d[4] << 8 | d[5]) !== 1) return null; // real queries carry exactly one question
+    const q = dnsName(d, 12);
+    if (!q || q[1] + 4 > d.length) return null;
+    const res = { name: q[0], response: (d[2] & 0x80) !== 0, addrs: [] };
+    let o = q[1] + 4;
+    for (let i = 0, an = d[6] << 8 | d[7]; i < an; i++) {
+      const n = dnsName(d, o);
+      if (!n || n[1] + 10 > d.length) break;
+      o = n[1];
+      const type = d[o] << 8 | d[o + 1], rdlen = d[o + 8] << 8 | d[o + 9];
+      o += 10;
+      if (o + rdlen > d.length) break;
+      if (type === 1 && rdlen === 4) res.addrs.push(ip4(d, o));
+      if (type === 28 && rdlen === 16) res.addrs.push(ip6(d, o));
+      o += rdlen;
+    }
+    return res;
+  }
+
+  // Server name in a TLS ClientHello: the name, null if this is not a ClientHello or it names no server,
+  // undefined if the hello continues in the next segment.
+  // shortcut: assumes the hello fits one TLS record, as browsers send it
+  function tlsSni(d) {
+    if (!d.length) return undefined;
+    if (d[0] !== 0x16) return null;
+    if (d.length < 9) return undefined;
+    if (d[1] !== 3 || d[5] !== 1) return null;
+    const end = 9 + (d[6] << 16 | d[7] << 8 | d[8]);
+    if (end > 9 + 65536) return null;
+    if (d.length < end) return undefined;
+    let o = 43;                                      // past client_version (2) and random (32)
+    if (o + 1 > end) return null;
+    o += 1 + d[o];                                   // session id
+    if (o + 2 > end) return null;
+    o += 2 + (d[o] << 8 | d[o + 1]);                 // cipher suites
+    if (o + 1 > end) return null;
+    o += 1 + d[o];                                   // compression methods
+    if (o + 2 > end) return null;
+    const extEnd = Math.min(end, o + 2 + (d[o] << 8 | d[o + 1]));
+    for (o += 2; o + 4 <= extEnd;) {
+      const type = d[o] << 8 | d[o + 1], len = d[o + 2] << 8 | d[o + 3];
+      o += 4;
+      if (type === 0) { // server_name: list length (2), name type (1; 0 = host name), name length (2), name
+        if (o + 5 > extEnd || d[o + 2] !== 0) return null;
+        const n = d[o + 3] << 8 | d[o + 4];
+        return o + 5 + n <= extEnd ? latin1.decode(d.subarray(o + 5, o + 5 + n)).toLowerCase() : null;
+      }
+      o += len;
+    }
+    return null;
+  }
+
   // ---- analysis ----
 
   const lineMatch = (text, re) => text.split(/\r?\n/).find((l) => re.test(l));
 
   function analyze(input, buckets = 60) {
     const protocols = new Map(), hosts = new Map(), convs = new Map(), alerts = [], seen = new Set();
+    const domains = new Map(), ipNames = new Map(); // domain -> device -> counts; server IP -> name from DNS answers
     const times = [], sizes = [], linktypes = new Set();
     let packets = 0, bytes = 0, skipped = 0, start = Infinity, end = -Infinity;
 
     const bump = (map, k, init) => { let v = map.get(k); if (!v) map.set(k, v = init()); return v; };
+    const stat = (name, device, ts) => {
+      const s = bump(bump(domains, name, () => new Map()), device, () => ({ lookups: 0, connections: 0, bytes: 0, first: ts, last: ts }));
+      s.first = Math.min(s.first, ts); s.last = Math.max(s.last, ts);
+      return s;
+    };
     const raise = (id, a) => { // one alert per rule per conversation (or per host pair)
       const key = id + '|' + (a.conv || a.src + '>' + a.dst);
       if (seen.has(key)) return;
@@ -178,6 +262,16 @@
       if (!p.payload || !p.payload.length) return;
       const first = (toServer ? c.toServer : c.toClient) === 0;
       if (toServer) c.toServer += p.payload.length; else c.toClient += p.payload.length;
+      if (p.proto === 'TCP' && toServer && c.sni === undefined) { // gather the client's first bytes until the hello's server name is readable
+        c.hello = c.hello ? concat(c.hello, p.payload) : p.payload;
+        const sni = tlsSni(c.hello);
+        if (sni !== undefined || c.hello.length > 16384) { c.sni = sni || null; c.hello = undefined; }
+      }
+      if (p.proto === 'UDP' && c.sport === 53) {
+        const dns = parseDns(p.payload);
+        if (dns && !dns.response && !/\.(in-addr|ip6)\.arpa$/.test(dns.name)) stat(dns.name, c.client, p.ts).lookups++;
+        if (dns) for (const ip of dns.addrs) ipNames.set(ip, dns.name);
+      }
       const text = latin1.decode(p.payload);
       // shortcut: segments are kept in capture order with no TCP reassembly (retransmits repeat); fine for lab captures
       if (c.kept < STREAM_CAP) {
@@ -245,6 +339,16 @@
       raise('scan', { ts: pr.ts, src: pr.src, dst: pr.dst, evidence: `${pr.ports.size} ports probed in ${(pr.last - pr.ts).toFixed(1)}s, open: ${open.join(', ') || 'none'}` });
     }
 
+    // Name each connection: its HTTPS server name, else the DNS answer that pointed at its server.
+    // shortcut: a CDN address shared by several names gets the last one looked up; the server name wins when present
+    for (const c of convs.values()) {
+      c.hello = undefined;
+      c.domain = c.sni || ipNames.get(c.server) || '';
+      if (!c.domain || c.sport === 53) continue; // DNS traffic itself is counted as lookups
+      const s = stat(c.domain, c.client, c.start);
+      s.connections++; s.bytes += c.bytes; s.last = Math.max(s.last, c.end);
+    }
+
     const services = new Map();
     for (const c of convs.values()) {
       const v = bump(services, c.proto + '/' + c.sport, () => ({ proto: c.proto, port: c.sport, name: c.service, conversations: 0, packets: 0, bytes: 0 }));
@@ -263,6 +367,7 @@
       hosts: [...hosts.values()].sort((x, y) => y.sent + y.recv - x.sent - x.recv),
       services: [...services.values()].sort(desc('bytes')),
       conversations: [...convs.values()].sort(desc('bytes')),
+      domains: [...domains].map(([domain, byDevice]) => ({ domain, byDevice: Object.fromEntries(byDevice) })),
       timeline,
       alerts: alerts.sort((x, y) => x.ts - y.ts),
     };

@@ -1,0 +1,12 @@
+# Real captures, alert files and exports can reveal what you do online.
+# Keep them in the private security-homelab-private repo, never in this public one.
+*.pcap
+*.pcapng
+*.cap
+*.eve.json
+eve.json
+fast.log
+*.ndjson
+# The synthetic samples are safe to share.
+!dashboard/sample-lab.pcap
+!dashboard/sample-lab.eve.json

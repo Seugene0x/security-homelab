@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lab Traffic Analyst</title>
+<meta name="claude:viewport-fit-sides" content="cover">
 <style>
   :root {
     color-scheme: light;
@@ -37,10 +38,12 @@
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
 
-  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-block: 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .top, main { padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px)); }
   .btn { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
   .btn.primary { background: var(--ink); color: var(--page); border-color: transparent; }
-  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 48px; }
+  main { max-width: 1400px; margin: 0 auto; padding-block: 20px 48px; }
+  .sample-note { margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--wash); color: var(--ink-2); font-size: 13px; }
   #report { display: grid; gap: 16px; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
   .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -60,7 +63,7 @@
   .tile-sub { color: var(--muted); font-size: 12px; }
 
   .alerts { display: grid; gap: 8px; }
-  .eve-note { margin: -4px 0 12px; }
+  .eve-note, .domain-note { margin: -4px 0 12px; }
   select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--ink); }
   .alert { display: grid; grid-template-columns: 104px 1fr; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
   .alert:hover { background: var(--wash); }
@@ -100,7 +103,7 @@
   .bar-seg:last-child { border-radius: 0 4px 4px 0; }
   .bar-value { min-width: 56px; text-align: right; color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
-  input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--ink); width: min(320px, 100%); }
+  input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--page); color: var(--ink); width: 240px; max-width: 100%; }
   .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .host-chip { display: inline-flex; align-items: center; gap: 4px; font: 12.5px var(--mono); padding: 2px 4px 2px 8px; border-radius: 6px; background: var(--wash); }
   .host-chip button { font: inherit; border: 0; background: none; color: var(--ink-2); cursor: pointer; padding: 0 4px; font-size: 15px; line-height: 1; }
@@ -127,7 +130,7 @@
   #tip { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; max-width: 280px; padding: 6px 8px; border-radius: 6px; background: var(--ink); color: var(--page); font-size: 12px; line-height: 1.4; white-space: pre-line; }
 
   @media (max-width: 600px) {
-    .top, main { padding-left: 16px; padding-right: 16px; }
+    .top, main { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
     .alert { grid-template-columns: 1fr; gap: 4px; }
     .drop { padding: 32px 16px; }
   }
@@ -154,6 +157,7 @@
   </section>
 
   <section id="report" hidden>
+    <p class="sample-note" id="sample-note" hidden>Showing a synthetic sample of labs 01–03 with Suricata's alerts for it. Open a capture to analyze your own.</p>
     <div class="tiles" id="tiles"></div>
 
     <div class="card">
@@ -181,6 +185,18 @@
         <div class="legend"><span><i class="key" style="background:var(--s1)"></i>Sent</span><span><i class="key" style="background:var(--s2)"></i>Received</span></div>
         <div class="bars" id="talkers"></div>
       </div>
+    </div>
+
+    <div class="card" id="domain-card">
+      <div class="card-head">
+        <h2>Domains</h2>
+        <div class="filters" id="domain-controls">
+          <select id="domain-device" aria-label="Device"></select>
+          <input id="domain-filter" type="search" placeholder="Filter domains" aria-label="Filter domains">
+        </div>
+      </div>
+      <p class="sub domain-note" id="domain-note"></p>
+      <div class="table-wrap"><table id="domains"></table></div>
     </div>
 
     <div class="card" id="conv-card">
@@ -226,7 +242,7 @@ const SEV = { critical: 'Critical', serious: 'Serious', warning: 'Warning' };
 const SHAPES = { critical: 'M5 1h6l4 4v6l-4 4H5l-4-4V5z', serious: 'M8 1.2 15.4 14.6H.6z', warning: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z' };
 const icon = (sev) => `<svg class="sev-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="${SHAPES[sev]}" fill="var(--${sev})"/><path d="M8 ${sev === 'serious' ? 6.2 : 4.6}v4M8 ${sev === 'serious' ? 12.4 : 11.6}v.2" stroke="${sev === 'critical' ? '#fff' : '#0b0b0b'}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
 const COLS = [ // key, label, numeric
-  ['proto', 'Proto'], ['client', 'Client'], ['server', 'Server'], ['service', 'Service'], ['state', 'State'],
+  ['proto', 'Proto'], ['client', 'Client'], ['server', 'Server'], ['domain', 'Domain'], ['service', 'Service'], ['state', 'State'],
   ['packets', 'Packets', 1], ['bytes', 'Bytes', 1], ['payload', 'Payload', 1], ['start', 'Start', 1], ['duration', 'Duration', 1],
 ];
 
@@ -260,9 +276,13 @@ function loadCapture(file, buf) {
   R.conversations.forEach((c, i) => {
     c.idx = i; c.payload = c.toServer + c.toClient; c.duration = c.end - c.start;
     c.state = c.payload ? 'Data' : c.synAck ? 'Open' : c.rst ? 'Refused' : c.syn ? 'No reply' : '–';
-    c.haystack = [c.proto, `${c.client}:${c.cport}`, `${c.server}:${c.sport}`, c.service, c.state].join(' ').toLowerCase();
+    c.haystack = [c.proto, `${c.client}:${c.cport}`, `${c.server}:${c.sport}`, c.domain, c.service, c.state].join(' ').toLowerCase();
     R.byKey.set(c.key, c);
   });
+  const devices = [...new Set(R.domains.flatMap((d) => Object.keys(d.byDevice)))].sort();
+  $('domain-device').innerHTML = `<option value="all">All devices (${devices.length})</option>`
+    + devices.map((ip) => `<option value="${esc(ip)}">${esc(ip)}</option>`).join('');
+  $('domain-filter').value = '';
   hostFilter = null; $('filter').value = '';
   $('empty').hidden = true; $('report').hidden = false;
   render();
@@ -281,13 +301,14 @@ function loadEve(file, buf) {
 }
 
 function render() {
+  $('sample-note').hidden = !R.sample;
   const extra = R.skipped ? [num(R.skipped) + ' packets skipped (unsupported link type or truncated)'] : [];
   $('meta').textContent = [R.file.name, size(R.file.size), R.linktypes.join(', '), 'captured ' + new Date(R.start * 1000).toLocaleString(), ...(R.eve ? ['+ ' + R.eve.name] : []), ...extra].join(' · ');
 
   const crit = R.alerts.filter((a) => a.severity === 'critical').length;
   $('tiles').innerHTML = [
     ['Packets', num(R.packets)], ['Data', size(R.bytes)], ['Duration', dur(R.end - R.start)],
-    ['Hosts', num(R.hosts.length)], ['Conversations', num(R.conversations.length)], ['Alerts', num(R.alerts.length), crit + ' critical' + (R.eve ? ` · ${num(R.eve.count)} Suricata` : '')],
+    ['Hosts', num(R.hosts.length)], ['Conversations', num(R.conversations.length)], ['Domains', num(R.domains.length)], ['Alerts', num(R.alerts.length), crit + ' critical' + (R.eve ? ` · ${num(R.eve.count)} Suricata` : '')],
   ].map(([l, v, d]) => `<div class="tile"><div class="tile-label">${l}</div><div class="tile-value">${v}</div>${d ? `<div class="tile-sub">${d}</div>` : ''}</div>`).join('');
 
   renderAlerts();
@@ -305,7 +326,42 @@ function render() {
     label: h.ip, segs: [{ v: h.sent, slot: 1 }, { v: h.recv, slot: 2 }], value: size(h.sent + h.recv), host: h.ip,
     tip: `${h.ip}\nSent ${size(h.sent)} · received ${size(h.recv)} · ${num(h.packets)} packets`,
   })));
+  renderDomains();
   renderConvs();
+}
+
+function renderDomains() {
+  const has = R.domains.length > 0;
+  $('domain-controls').hidden = !has;
+  $('domains').hidden = !has;
+  if (!has) {
+    $('domain-note').textContent = 'No DNS lookups or HTTPS connections in this capture. The lab network has no internet, so lab captures show none. '
+      + 'Capture on your Wi-Fi or Tailscale interface to see which services your devices use.';
+    return;
+  }
+  const dev = $('domain-device').value || 'all', q = $('domain-filter').value.trim().toLowerCase();
+  const rows = [];
+  for (const d of R.domains) {
+    if (q && !d.domain.includes(q)) continue;
+    const per = Object.entries(d.byDevice).filter(([ip]) => dev === 'all' || ip === dev);
+    if (!per.length) continue;
+    const t = { domain: d.domain, devices: per.map(([ip]) => ip), lookups: 0, connections: 0, bytes: 0, first: Infinity, last: -Infinity };
+    for (const [, s] of per) {
+      t.lookups += s.lookups; t.connections += s.connections; t.bytes += s.bytes;
+      t.first = Math.min(t.first, s.first); t.last = Math.max(t.last, s.last);
+    }
+    rows.push(t);
+  }
+  rows.sort((a, b) => b.connections - a.connections || b.lookups - a.lookups || b.bytes - a.bytes);
+  const shown = rows.slice(0, 300);
+  $('domain-note').textContent = `${num(rows.length)} of ${num(R.domains.length)} domains${rows.length > shown.length ? `, top ${shown.length} shown` : ''}. `
+    + 'Names come from DNS lookups and the server name each HTTPS connection announces. Devices using encrypted DNS or iCloud Private Relay hide their lookups.';
+  $('domains').innerHTML = `<thead><tr><th>Domain</th><th>Devices</th><th class="num">Lookups</th><th class="num">Connections</th><th class="num">Data</th><th class="num">First seen</th><th class="num">Last seen</th></tr></thead>
+  <tbody>${shown.map((t) => `<tr>
+    <td><button class="link" data-domain="${esc(t.domain)}" title="Show its conversations">${esc(t.domain)}</button></td>
+    <td class="mono"${t.devices.length > 1 ? ` data-tip="${esc(t.devices.join('\n'))}"` : ''}>${t.devices.length > 1 ? num(t.devices.length) + ' devices' : esc(t.devices[0])}</td>
+    <td class="num">${num(t.lookups)}</td><td class="num">${num(t.connections)}</td><td class="num">${t.bytes ? size(t.bytes) : '–'}</td>
+    <td class="num">${rel(t.first)}</td><td class="num">${rel(t.last)}</td></tr>`).join('')}</tbody>`;
 }
 
 const fromSuricata = (a) => a.source === 'suricata';
@@ -396,7 +452,7 @@ function renderConvs() {
   const shown = rows.slice(0, 300);
   $('convs').innerHTML = `<thead><tr>${COLS.map(([k, l, n]) => `<th class="${n ? 'num' : ''}" aria-sort="${sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${k}">${l}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`).join('')}<th><span class="visually-hidden">Stream</span></th></tr></thead>
   <tbody>${shown.map((c) => `<tr>
-    <td>${c.proto}</td><td class="mono">${esc(c.client)}:${c.cport}</td><td class="mono">${esc(c.server)}:${c.sport}</td><td>${c.service}</td><td>${c.state}</td>
+    <td>${c.proto}</td><td class="mono">${esc(c.client)}:${c.cport}</td><td class="mono">${esc(c.server)}:${c.sport}</td><td>${c.domain ? esc(c.domain) : '–'}</td><td>${c.service}</td><td>${c.state}</td>
     <td class="num">${num(c.packets)}</td><td class="num">${size(c.bytes)}</td><td class="num">${c.payload ? size(c.payload) : '–'}</td>
     <td class="num">${rel(c.start)}</td><td class="num">${dur(c.duration)}</td>
     <td>${c.payload ? `<button class="link" data-conv="${c.idx}">Stream</button>` : ''}</td></tr>`).join('')}</tbody>`;
@@ -421,7 +477,7 @@ function openStream(c) {
 }
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-sort],[data-conv],[data-alert],[data-host],#clear-hosts');
+  const t = e.target.closest('[data-sort],[data-conv],[data-alert],[data-host],[data-domain],#clear-hosts');
   if (!t) return;
   if (t.dataset.sort) {
     const k = t.dataset.sort;
@@ -432,7 +488,11 @@ document.addEventListener('click', (e) => {
     const a = R.alerts[+t.dataset.alert];
     if (a.conv) openStream(R.byKey.get(a.conv)); else setHosts(a.hosts || [a.src, a.dst]);
   } else if (t.dataset.host) setHosts([t.dataset.host]);
-  else setHosts(null);
+  else if (t.dataset.domain) {
+    $('filter').value = t.dataset.domain;
+    setHosts(null);
+    $('conv-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else setHosts(null);
 });
 
 const tip = $('tip');
@@ -449,10 +509,28 @@ document.addEventListener('pointermove', (e) => {
 $('open').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', (e) => { if (e.target.files.length) loadFiles(e.target.files); e.target.value = ''; });
 $('alert-source').addEventListener('change', () => { renderAlerts(); renderTimeline(); });
+$('domain-device').addEventListener('change', () => R && renderDomains());
+$('domain-filter').addEventListener('input', () => R && renderDomains());
 $('filter').addEventListener('input', () => R && renderConvs());
 addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
 addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files); });
+// Served over http(s) (tailnet, Claude app) the page opens on the synthetic sample so it shows what it does;
+// opened as a local file it cannot fetch, so it waits for a capture as before.
+async function loadSample() {
+  try {
+    const get = async (n) => { const r = await fetch(n); if (!r.ok) throw new Error(n + ': HTTP ' + r.status); return r; };
+    // The Claude app serves no .pcap files, so its copy of this page ships the sample as base64 text instead.
+    const fromB64 = async (r) => Uint8Array.from(atob((await r.text()).trim()), (ch) => ch.charCodeAt(0)).buffer;
+    const pcap = await get('sample-lab.pcap').then((r) => r.arrayBuffer(), () => get('sample-lab.pcap.b64.txt').then(fromB64));
+    const eve = await (await get('sample-lab.eve.json')).arrayBuffer();
+    if (R) return; // the viewer opened their own capture while the sample was loading
+    await loadFiles([new File([pcap], 'sample-lab.pcap'), new File([eve], 'sample-lab.eve.json')]);
+    if (R) { R.sample = true; render(); }
+  } catch { /* no sample beside the page: stay on the drop screen */ }
+}
+if (location.protocol.startsWith('http')) loadSample();
+
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => R && (renderTimeline(), renderProtocols()), 150); });
 </script>

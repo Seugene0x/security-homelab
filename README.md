@@ -36,6 +36,8 @@ All labs are conducted on an isolated host-only virtual network with no internet
 
 It shows traffic over time, protocol mix, top services and talkers, and every conversation with a stream viewer. It also raises alerts for the techniques in these labs: port scans, the vsftpd, UnrealIRCd and Samba exploits, reverse shells, and root shell output or password hashes sent in cleartext.
 
+For captures from your own network (Wi-Fi, Tailscale, a phone), a Domains panel lists which services each device contacted, read from DNS lookups and the server name each HTTPS connection announces. Real captures reveal a lot about you, so keep them in a private repository; this repo's `.gitignore` blocks capture and alert files.
+
 Capture on Kali while running a lab:
 
 ```bash

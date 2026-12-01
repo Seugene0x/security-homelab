@@ -1,6 +1,7 @@
 // Self-check: builds a synthetic capture of the lab 01-03 attacks (as pcap and pcapng) and checks what analyze.js finds.
 //   node dashboard/test.js              run the checks
-//   node dashboard/test.js out.pcap     also write the synthetic capture to out.pcap
+//   node dashboard/test.js out.pcap     also write the synthetic lab capture to out.pcap
+//   node dashboard/test.js lab.pcap home.pcap   and the synthetic home capture (Domains panel) to home.pcap
 const assert = require('assert');
 const fs = require('fs');
 const { analyze, readEve } = require('./analyze.js');
@@ -109,6 +110,38 @@ const sample = pkts.splice(0);
 session(KALI, 41006, META, 139, [[1, [...SMB_SETUP, ...Buffer.from('/=`nohup id`', 'utf16le')]]]);
 assert(analyze(pcap(pkts)).alerts.some((a) => a.id === 'samba'), 'UTF-16LE Samba username not detected');
 
+// Home traffic for the Domains panel: a DNS lookup and its answer, HTTPS hellos (one split across two segments,
+// its server name after a large extension), a non-TLS payload on 443, a reverse lookup, and junk DNS.
+pkts.length = 0;
+const PHONE = [192, 168, 1, 20], LAPTOP = [192, 168, 1, 30], ROUTER = [192, 168, 1, 1], GH = [140, 82, 112, 3], CDN = [104, 16, 1, 1];
+const qname = (n) => [...n.split('.').flatMap((l) => [l.length, ...Buffer.from(l)]), 0];
+const dnsQuery = (id, name) => [...u16(id), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, ...qname(name), 0, 1, 0, 1];
+const dnsAnswer = (id, name, ip) => [...u16(id), 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, ...qname(name), 0, 1, 0, 1, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...ip];
+function clientHello(host, padding = 0) {
+  const name = [...Buffer.from(host)];
+  const exts = [0, 0x15, ...u16(padding), ...Array(padding).fill(0), 0, 0, ...u16(name.length + 5), ...u16(name.length + 3), 0, ...u16(name.length), ...name];
+  const body = [3, 3, ...Array(32).fill(7), 0, 0, 2, 0x13, 0x01, 1, 0, ...u16(exts.length), ...exts];
+  return [0x16, 3, 1, ...u16(body.length + 4), 1, 0, ...u16(body.length), ...body];
+}
+add(udp(PHONE, 50000, ROUTER, 53, dnsQuery(1, 'github.com')));
+add(udp(ROUTER, 53, PHONE, 50000, dnsAnswer(1, 'github.com', GH)));
+add(udp(PHONE, 50006, ROUTER, 53, dnsQuery(2, '3.112.82.140.in-addr.arpa')));
+add(udp(LAPTOP, 50004, ROUTER, 53, [0, 1, 2]));
+session(PHONE, 50001, GH, 443, [[1, clientHello('github.com')], [0, [0x16, 3, 3, 0, 4, 2, 0, 0, 0]]]);
+const big = clientHello('Example.org', 1500);
+session(LAPTOP, 50002, CDN, 443, [[1, big.slice(0, 1000)], [1, big.slice(1000)]]);
+session(LAPTOP, 50003, CDN, 443, [[1, 'not tls at all']]);
+const homePkts = pkts.splice(0);
+const home = analyze(pcap(homePkts));
+const dom = Object.fromEntries(home.domains.map((d) => [d.domain, d.byDevice]));
+const counts = (d, ip) => [dom[d][ip].lookups, dom[d][ip].connections];
+assert.deepStrictEqual(Object.keys(dom).sort(), ['example.org', 'github.com']); // no reverse lookup, no crash on junk
+assert.deepStrictEqual(counts('github.com', '192.168.1.20'), [1, 1]);
+assert.deepStrictEqual(counts('example.org', '192.168.1.30'), [0, 1]); // name read across two segments, lowercased
+assert.strictEqual(home.conversations.find((c) => c.cport === 50001).domain, 'github.com');
+assert.strictEqual(home.conversations.find((c) => c.cport === 50003).domain, ''); // not TLS, and no DNS answer for that server
+assert.strictEqual(results[0].domains.length, 0); // the lab network has no internet
+
 // Suricata alerts: sample-lab.eve.json is real Suricata output for the sample (detections/suricata/test.sh dashboard/sample-lab.pcap).
 const eveText = fs.readFileSync(__dirname + '/sample-lab.eve.json', 'utf8');
 const eve = readEve(eveText);
@@ -126,4 +159,5 @@ const folded = readEve([line, line, '{"event_type":"flow"}', '{"timestamp": "202
 assert.deepStrictEqual([folded.alerts.length, folded.alerts[0].count, folded.skipped], [1, 2, 1]);
 
 if (process.argv[2]) fs.writeFileSync(process.argv[2], pcap(sample));
+if (process.argv[3]) fs.writeFileSync(process.argv[3], pcap(homePkts));
 console.log(`ok: ${results[0].packets} packets, ${results[0].alerts.length} alerts`);
